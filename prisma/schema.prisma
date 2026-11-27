@@ -9,11 +9,13 @@ datasource db {
 
 /// A competition groups several matches (e.g. "Interoffice Netball 2026").
 model Competition {
-  id          String   @id @default(cuid())
-  name        String
-  description String?
-  createdAt   DateTime @default(now())
-  matches     Match[]
+  id           String        @id @default(cuid())
+  name         String
+  description  String?
+  createdAt    DateTime      @default(now())
+  matches      Match[]
+  grandPrizes  GrandPrize[]
+  grandWinners GrandWinner[]
 }
 
 enum MatchStatus {
@@ -24,9 +26,9 @@ enum MatchStatus {
 
 /// Each match is its own lucky-draw event with its own registrations and draw.
 model Match {
-  id            String        @id @default(cuid())
+  id            String         @id @default(cuid())
   competitionId String
-  competition   Competition   @relation(fields: [competitionId], references: [id], onDelete: Cascade)
+  competition   Competition    @relation(fields: [competitionId], references: [id], onDelete: Cascade)
   title         String
   teamA         String?
   teamB         String?
@@ -34,16 +36,16 @@ model Match {
   startsAt      DateTime
   regOpensAt    DateTime
   regClosesAt   DateTime
-  status        MatchStatus   @default(DRAFT)
+  status        MatchStatus    @default(DRAFT)
   /// Short public code used in the registration link (/r/<code>).
-  code          String        @unique
+  code          String         @unique
   /// Per-match secret used to sign the rotating QR tokens.
   qrSecret      String
   /// When true the QR shown at the venue changes every minute.
-  rotatingQr    Boolean       @default(true)
+  rotatingQr    Boolean        @default(true)
   /// When true each phone/browser can register only one staff member for this match.
-  onePerDevice  Boolean       @default(true)
-  createdAt     DateTime      @default(now())
+  onePerDevice  Boolean        @default(true)
+  createdAt     DateTime       @default(now())
   registrations Registration[]
   prizes        Prize[]
   winners       Winner[]
@@ -104,4 +106,36 @@ model Winner {
 model Department {
   id   String @id @default(cuid())
   name String @unique
+}
+
+/// Prize for the competition-wide draw among everyone who supported any of its matches.
+model GrandPrize {
+  id            String        @id @default(cuid())
+  competitionId String
+  competition   Competition   @relation(fields: [competitionId], references: [id], onDelete: Cascade)
+  name          String
+  quantity      Int           @default(1)
+  sortOrder     Int           @default(0)
+  winners       GrandWinner[]
+
+  @@index([competitionId])
+}
+
+/// Winner of the competition-wide draw. Identified by staff ID (a supporter can have many match registrations).
+model GrandWinner {
+  id              String       @id @default(cuid())
+  competitionId   String
+  competition     Competition  @relation(fields: [competitionId], references: [id], onDelete: Cascade)
+  prizeId         String
+  prize           GrandPrize   @relation(fields: [prizeId], references: [id], onDelete: Cascade)
+  staffId         String
+  name            String
+  department      String
+  /// Number of the competition's matches this person supported at the time of the draw.
+  matchesAttended Int
+  status          WinnerStatus @default(VALID)
+  drawnAt         DateTime     @default(now())
+
+  @@index([competitionId])
+  @@index([competitionId, staffId])
 }

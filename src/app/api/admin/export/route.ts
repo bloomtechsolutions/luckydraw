@@ -112,6 +112,20 @@ export async function GET(req: Request) {
         supporters.set(r.staffId, s);
       }
     addSheet(wb, "Supporters", [...supporters.values()].sort((a, b) => b.Matches - a.Matches));
+    const grand = await prisma.grandWinner.findMany({ where: { competitionId: competitionId ?? "" }, orderBy: { drawnAt: "asc" }, include: { prize: true } });
+    addSheet(
+      wb,
+      "Competition draw",
+      grand.map((w) => ({
+        Prize: w.prize.name,
+        "Staff ID": w.staffId,
+        Name: w.name,
+        Department: w.department,
+        "Matches supported": w.matchesAttended,
+        "Drawn at": fmtDateTime(w.drawnAt),
+        Status: w.status === "VALID" ? "Winner" : "Absent (re-drawn)",
+      })),
+    );
   }
   const buf = await wb.xlsx.writeBuffer();
   return new NextResponse(buf as ArrayBuffer, {

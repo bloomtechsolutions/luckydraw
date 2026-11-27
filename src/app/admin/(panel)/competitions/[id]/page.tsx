@@ -8,7 +8,7 @@ import StatCard from "@/components/StatCard";
 import StatusBadge from "@/components/StatusBadge";
 import ConfirmButton from "@/components/ConfirmButton";
 import { ColumnBars, HorizontalBars } from "@/components/Charts";
-import { deleteCompetition, updateCompetition } from "../../../actions";
+import { addGrandPrize, deleteCompetition, deleteGrandPrize, deleteGrandWinner, updateCompetition } from "../../../actions";
 import TopList from "@/components/TopList";
 
 export const dynamic = "force-dynamic";
@@ -17,7 +17,11 @@ export default async function CompetitionPage({ params }: { params: Promise<{ id
   const { id } = await params;
   const c = await prisma.competition.findUnique({
     where: { id },
-    include: { matches: { orderBy: { startsAt: "asc" }, include: { _count: { select: { registrations: true } } } } },
+    include: {
+      matches: { orderBy: { startsAt: "asc" }, include: { _count: { select: { registrations: true } } } },
+      grandPrizes: { orderBy: { sortOrder: "asc" }, include: { winners: { where: { status: "VALID" } } } },
+      grandWinners: { orderBy: { drawnAt: "asc" }, include: { prize: true } },
+    },
   });
   if (!c) notFound();
 
@@ -39,6 +43,7 @@ export default async function CompetitionPage({ params }: { params: Promise<{ id
         </div>
         <div className="flex flex-wrap gap-2">
           <a href={`/api/admin/export?competition=${c.id}&format=xlsx`} className="btn-secondary">⬇ Export all (Excel)</a>
+          <a href={`/admin/competitions/${c.id}/draw`} target="_blank" className="btn bg-gold-400 text-night-900 hover:bg-gold-500">🏆 Competition draw</a>
           <Link href={`/admin/competitions/${c.id}/new-match`} className="btn-primary">+ New match</Link>
         </div>
       </div>
@@ -70,6 +75,63 @@ export default async function CompetitionPage({ params }: { params: Promise<{ id
             ))}
           </ul>
         )}
+      </section>
+
+      <section id="competition-draw" className="card scroll-mt-20 overflow-hidden">
+        <div className="flex flex-wrap items-center gap-3 border-b border-slate-100 bg-gradient-to-r from-brand-600 to-brand-900 px-5 py-4 text-white">
+          <span className="text-2xl">🏆</span>
+          <div className="min-w-0 flex-1">
+            <h2 className="font-bold">Competition lucky draw</h2>
+            <p className="text-sm text-white/75">
+              One draw for all {unique} staff who came to support any of the {c.matches.length} matches. On the draw screen you can give equal chances or more chances to those who supported more matches.
+            </p>
+          </div>
+          <a href={`/admin/competitions/${c.id}/draw`} target="_blank" className="btn bg-gold-400 text-night-900 hover:bg-gold-500">Open draw screen</a>
+        </div>
+        <div className="grid gap-6 p-5 lg:grid-cols-2">
+          <div>
+            <h3 className="font-semibold">Prizes</h3>
+            <ul className="mt-2 divide-y divide-slate-100">
+              {c.grandPrizes.map((p) => (
+                <li key={p.id} className="flex items-center gap-3 py-2.5">
+                  <span className="text-xl">🎁</span>
+                  <div className="flex-1">
+                    <div className="font-medium">{p.name}</div>
+                    <div className="text-xs text-slate-500">{p.winners.length} / {p.quantity} drawn</div>
+                  </div>
+                  <ConfirmButton action={deleteGrandPrize.bind(null, p.id)} confirm={`Delete prize "${p.name}"? Its winners will also be removed.`}>Delete</ConfirmButton>
+                </li>
+              ))}
+              {c.grandPrizes.length === 0 && <li className="py-3 text-sm text-slate-500">No prizes yet. Add at least one before the draw.</li>}
+            </ul>
+            <form action={addGrandPrize.bind(null, c.id)} className="mt-3 flex gap-2">
+              <input name="name" required placeholder="Prize name, e.g. Grand prize: iPhone" className="input" />
+              <input name="quantity" type="number" min={1} max={500} defaultValue={1} className="input w-20" aria-label="Quantity" />
+              <button className="btn-primary">Add</button>
+            </form>
+          </div>
+          <div>
+            <h3 className="font-semibold">Winners</h3>
+            <ul className="mt-2 divide-y divide-slate-100">
+              {c.grandWinners.map((w) => (
+                <li key={w.id} className={`flex items-center gap-3 py-2.5 ${w.status === "REDRAWN" ? "opacity-50" : ""}`}>
+                  <span className="text-xl">{w.status === "VALID" ? "🏆" : "↺"}</span>
+                  <div className="min-w-0 flex-1">
+                    <div className={`font-medium ${w.status === "REDRAWN" ? "line-through" : ""}`}>
+                      {w.name} <span className="font-mono text-xs text-slate-500">{w.staffId}</span>
+                    </div>
+                    <div className="text-xs text-slate-500">
+                      {w.prize.name} · {w.department} · supported {w.matchesAttended} match{w.matchesAttended === 1 ? "" : "es"} · {fmtDateTime(w.drawnAt)}
+                      {w.status === "REDRAWN" ? " · absent, re-drawn" : ""}
+                    </div>
+                  </div>
+                  <ConfirmButton action={deleteGrandWinner.bind(null, w.id)} confirm="Remove this draw result?">Remove</ConfirmButton>
+                </li>
+              ))}
+              {c.grandWinners.length === 0 && <li className="py-3 text-sm text-slate-500">No winners drawn yet.</li>}
+            </ul>
+          </div>
+        </div>
       </section>
 
       <div className="grid gap-6 lg:grid-cols-2">

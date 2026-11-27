@@ -171,3 +171,27 @@ export async function deleteDepartment(id: string) {
   await prisma.department.delete({ where: { id } });
   revalidatePath("/admin/departments");
 }
+
+// ---------- competition (grand) draw ----------
+
+export async function addGrandPrize(competitionId: string, formData: FormData) {
+  await requireAdmin();
+  const name = cleanText(formData.get("name"));
+  const quantity = Math.max(1, Math.min(500, parseInt(String(formData.get("quantity") ?? "1"), 10) || 1));
+  if (!name) return;
+  const max = await prisma.grandPrize.aggregate({ where: { competitionId }, _max: { sortOrder: true } });
+  await prisma.grandPrize.create({ data: { competitionId, name, quantity, sortOrder: (max._max.sortOrder ?? 0) + 1 } });
+  revalidatePath(`/admin/competitions/${competitionId}`);
+}
+
+export async function deleteGrandPrize(id: string) {
+  await requireAdmin();
+  const p = await prisma.grandPrize.delete({ where: { id } });
+  revalidatePath(`/admin/competitions/${p.competitionId}`);
+}
+
+export async function deleteGrandWinner(id: string) {
+  await requireAdmin();
+  const w = await prisma.grandWinner.delete({ where: { id } });
+  revalidatePath(`/admin/competitions/${w.competitionId}`);
+}

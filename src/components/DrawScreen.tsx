@@ -1,45 +1,81 @@
 "use client";
 
 import Link from "next/link";
-import { useRef, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import Wheel, { type Segment, type WheelHandle } from "@/components/Wheel";
 import Logo from "@/components/Logo";
 
 type Prize = { id: string; name: string; quantity: number; drawn: number };
-type WinnerInfo = { id: string; registrationId: string; name: string; staffId: string; department: string; prize: string; prizeId: string };
+type WinnerInfo = { id: string; registrationId: string; name: string; staffId: string; department: string; prize: string; prizeId: string; matches?: number };
+export type SupporterLite = { staffId: string; name: string; matches: number; wonMatch: boolean };
 
-export default function DrawClient({
-  matchId,
+/** Match draw: pool sizes are pre-computed. Competition draw: the full supporter list, filtered by the draw settings. */
+type Variant =
+  | { kind: "match"; poolExcluding: number; poolIncluding: number }
+  | { kind: "competition"; supporters: SupporterLite[] };
+
+const SEGMENTS = 60;
+
+function sample<T>(arr: T[], n: number) {
+  const a = arr.slice();
+  for (let i = a.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a.slice(0, n);
+}
+
+export default function DrawScreen({
+  endpoint,
+  backHref,
+  prizesHref,
+  heading = "Lucky Draw",
   title,
   subtitle,
   initialPrizes,
   initialSegments,
   initialWinners,
-  poolExcluding,
-  poolIncluding,
+  variant,
 }: {
-  matchId: string;
+  endpoint: string;
+  backHref: string;
+  prizesHref: string;
+  heading?: string;
   title: string;
   subtitle: string;
   initialPrizes: Prize[];
   initialSegments: Segment[];
   initialWinners: WinnerInfo[];
-  poolExcluding: number;
-  poolIncluding: number;
+  variant: Variant;
 }) {
   const wheel = useRef<WheelHandle>(null);
   const [prizes, setPrizes] = useState(initialPrizes);
   const [prizeId, setPrizeId] = useState(initialPrizes.find((p) => p.drawn < p.quantity)?.id ?? "");
   const [segments, setSegments] = useState(initialSegments);
   const [winners, setWinners] = useState(initialWinners);
-  const [exclude, setExclude] = useState(true);
-  const [pool, setPool] = useState({ excl: poolExcluding, incl: poolIncluding });
+  const isComp = variant.kind === "competition";
+  // Match draw: exclude winners of other matches (default on). Competition draw: exclude match-draw winners (default off).
+  const [exclude, setExclude] = useState(!isComp);
+  const [pool, setPool] = useState(variant.kind === "match" ? { excl: variant.poolExcluding, incl: variant.poolIncluding } : { excl: 0, incl: 0 });
+  const [supporters, setSupporters] = useState(variant.kind === "competition" ? variant.supporters : []);
+  const [mode, setMode] = useState<"equal" | "weighted">("equal");
+  const [minMatches, setMinMatches] = useState(1);
+  const maxMatches = useMemo(() => Math.max(1, ...supporters.map((s) => s.matches)), [supporters]);
+  const compPool = useMemo(
+    () => supporters.filter((s) => s.matches >= minMatches && !(exclude && s.wonMatch)),
+    [supporters, minMatches, exclude],
+  );
+
+  /** Re-fill the (decorative) wheel to match the current competition-draw filters. */
+  function refreshWheel(list: SupporterLite[]) {
+    setSegments(sample(list, SEGMENTS).map((s) => ({ id: s.staffId, name: s.name })));
+  }
   const [spinning, setSpinning] = useState(false);
   const [result, setResult] = useState<WinnerInfo | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sound, setSound] = useState(true);
 
-  const poolSize = exclude ? pool.excl : pool.incl;
+  const poolSize = isComp ? compPool.length : exclude ? pool.excl : pool.incl;
   const prize = prizes.find((p) => p.id === prizeId);
   const allDone = prizes.length > 0 && prizes.every((p) => p.drawn >= p.quantity);
 
@@ -48,11 +84,10 @@ export default function DrawClient({
     setError(null);
     setSpinning(true);
     try {
-      const res = await fetch(`/api/admin/matches/${matchId}/draw`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ prizeId, excludeOtherWinners: exclude, redrawWinnerId }),
-      });
+      const body = isComp
+        ? { prizeId, mode, minMatches, excludeMatchWinners: exclude, redrawWinnerId }
+        : { prizeId, excludeOtherWinners: exclude, redrawWinnerId };
+      const res = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const data = await res.json();
       if (!res.ok) {
         setError(data.error ?? "Draw failed");
@@ -68,6 +103,7 @@ export default function DrawClient({
       setWinners((ws) => [...ws, w]);
       setPrizes((ps) => ps.map((p) => (p.id === w.prizeId ? { ...p, drawn: p.drawn + 1 } : p)));
       setPool((p) => ({ excl: p.excl - 1, incl: p.incl - 1 }));
+      setSupporters((list) => list.filter((s) => s.staffId !== w.staffId));
       setResult(w);
       const confetti = (await import("canvas-confetti")).default;
       const burst = (x: number) => confetti({ particleCount: 140, spread: 80, startVelocity: 55, origin: { x, y: 0.7 }, zIndex: 60 });
@@ -113,7 +149,7 @@ export default function DrawClient({
       <div className="orb -top-32 -left-32 h-[28rem] w-[28rem] bg-brand-500/35" />
       <div className="orb -right-40 -bottom-40 h-[30rem] w-[30rem] bg-pink-500/20 [animation-delay:-6s]" />
       <div className="relative flex items-center gap-3 px-4 py-3 text-sm text-white/70">
-        <Link href={`/admin/matches/${matchId}`} className="hover:text-white">← Back</Link>
+        <Link href={backHref} className="hover:text-white">← Back</Link>
         <span className="ml-auto flex items-center gap-2 font-bold tracking-widest text-white/80 uppercase"><Logo variant="mark" className="h-7 w-auto text-white" /> United BML</span>
         <span className="ml-auto" />
         <button onClick={() => setSound((s) => !s)} className="rounded-lg px-2 py-1 hover:bg-white/10">{sound ? "🔊" : "🔇"}</button>
@@ -129,17 +165,21 @@ export default function DrawClient({
           <div>
             <div className="text-sm font-semibold tracking-widest text-gold-300 uppercase">{subtitle}</div>
             <h1 className="text-3xl font-black">{title}</h1>
-            <div className="text-gold-gradient text-xl font-black tracking-wide uppercase">Lucky Draw</div>
+            <div className="text-gold-gradient text-xl font-black tracking-wide uppercase">{heading}</div>
             <p className="mt-1 text-brand-100">
-              <strong className="text-white">{poolSize}</strong> eligible participant{poolSize === 1 ? "" : "s"}
-              {poolSize > segments.length && segments.length > 0 && <span className="block text-xs opacity-80">Wheel shows {segments.length} random names. Everyone has an equal chance.</span>}
+              <strong className="text-white">{poolSize}</strong> eligible {isComp ? "supporter" : "participant"}{poolSize === 1 ? "" : "s"}
+              {poolSize > segments.length && segments.length > 0 && (
+                <span className="block text-xs opacity-80">
+                  Wheel shows {segments.length} random names. {isComp && mode === "weighted" ? "Chances depend on matches supported." : "Everyone has an equal chance."}
+                </span>
+              )}
             </p>
           </div>
 
           <div className="space-y-2">
             <div className="text-xs font-semibold text-brand-100 uppercase">Drawing for</div>
             {prizes.length === 0 && (
-              <p className="rounded-xl bg-white/10 p-3 text-sm">No prizes set up. <Link className="underline" href={`/admin/matches/${matchId}?tab=prizes`}>Add prizes</Link> first.</p>
+              <p className="rounded-xl bg-white/10 p-3 text-sm">No prizes set up. <Link className="underline" href={prizesHref}>Add prizes</Link> first.</p>
             )}
             {prizes.map((p) => {
               const done = p.drawn >= p.quantity;
@@ -160,10 +200,63 @@ export default function DrawClient({
             })}
           </div>
 
-          <label className="flex items-center gap-2 text-sm text-brand-100">
-            <input type="checkbox" checked={exclude} onChange={(e) => setExclude(e.target.checked)} disabled={spinning} className="h-4 w-4 accent-amber-400" />
-            Exclude staff who already won in other matches of this competition
-          </label>
+          {isComp ? (
+            <div className="space-y-3 rounded-2xl bg-white/5 p-4 text-sm ring-1 ring-white/10">
+              <div className="text-xs font-semibold text-brand-100 uppercase">Draw settings</div>
+              <div className="grid grid-cols-2 gap-1 rounded-xl bg-white/10 p-1">
+                {(
+                  [
+                    ["equal", "Equal chance"],
+                    ["weighted", "More matches = more chances"],
+                  ] as const
+                ).map(([k, label]) => (
+                  <button
+                    key={k}
+                    disabled={spinning}
+                    onClick={() => setMode(k)}
+                    className={`rounded-lg px-2 py-2 text-xs font-bold transition ${mode === k ? "bg-gold-400 text-night-900" : "text-white/80 hover:bg-white/10"}`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <label className="flex items-center justify-between gap-3 text-brand-100">
+                <span>Supported at least</span>
+                <select
+                  value={minMatches}
+                  disabled={spinning}
+                  onChange={(e) => {
+                    const v = Number(e.target.value);
+                    setMinMatches(v);
+                    refreshWheel(supporters.filter((s) => s.matches >= v && !(exclude && s.wonMatch)));
+                  }}
+                  className="rounded-lg bg-white/10 px-2 py-1 font-bold text-white ring-1 ring-white/20 [&>option]:text-night-900"
+                >
+                  {Array.from({ length: maxMatches }, (_, i) => i + 1).map((n) => (
+                    <option key={n} value={n}>{n} match{n === 1 ? "" : "es"}</option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex items-center gap-2 text-brand-100">
+                <input
+                  type="checkbox"
+                  checked={exclude}
+                  disabled={spinning}
+                  onChange={(e) => {
+                    setExclude(e.target.checked);
+                    refreshWheel(supporters.filter((s) => s.matches >= minMatches && !(e.target.checked && s.wonMatch)));
+                  }}
+                  className="h-4 w-4 accent-amber-400"
+                />
+                Exclude staff who already won a match draw
+              </label>
+            </div>
+          ) : (
+            <label className="flex items-center gap-2 text-sm text-brand-100">
+              <input type="checkbox" checked={exclude} onChange={(e) => setExclude(e.target.checked)} disabled={spinning} className="h-4 w-4 accent-amber-400" />
+              Exclude staff who already won in other matches of this competition
+            </label>
+          )}
 
           <button
             onClick={() => spin()}
@@ -201,6 +294,9 @@ export default function DrawClient({
             <div className="mt-4 text-5xl leading-tight font-black break-words sm:text-6xl">{result.name}</div>
             <div className="mt-3 font-mono text-2xl font-bold text-slate-600">{result.staffId}</div>
             <div className="text-lg text-slate-500">{result.department}</div>
+            {result.matches !== undefined && (
+              <div className="mt-2 text-sm font-semibold text-brand-700">🏟️ Supported {result.matches} match{result.matches === 1 ? "" : "es"}</div>
+            )}
             <div className="mt-5 inline-block rounded-full bg-accent-400 px-5 py-2 text-xl font-bold text-brand-900">🎁 {result.prize}</div>
             <div className="mt-8 grid gap-3 sm:grid-cols-2">
               <button onClick={redraw} className="btn-secondary py-3 text-base">Absent: re-draw</button>

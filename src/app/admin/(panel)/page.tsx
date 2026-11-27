@@ -51,7 +51,10 @@ export default async function Dashboard() {
             <section key={c.id} className="card overflow-hidden">
               <div className="flex items-center justify-between gap-3 border-b border-slate-100 px-5 py-3">
                 <Link href={`/admin/competitions/${c.id}`} className="font-bold hover:text-brand-600">{c.name}</Link>
-                <Link href={`/admin/competitions/${c.id}/new-match`} className="btn-secondary btn-sm">+ Match</Link>
+                <div className="flex gap-2">
+                  <a href={`/admin/competitions/${c.id}/draw`} target="_blank" className="btn-sm btn bg-gold-400 text-night-900 hover:bg-gold-500">🏆 Draw</a>
+                  <Link href={`/admin/competitions/${c.id}/new-match`} className="btn-secondary btn-sm">+ Match</Link>
+                </div>
               </div>
               {c.matches.length === 0 ? (
                 <p className="px-5 py-4 text-sm text-slate-500">No matches yet.</p>
