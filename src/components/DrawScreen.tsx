@@ -4,10 +4,11 @@ import Link from "next/link";
 import { useMemo, useRef, useState } from "react";
 import Wheel, { type Segment, type WheelHandle } from "@/components/Wheel";
 import Logo from "@/components/Logo";
+import { DEFAULT_TOP_N, eligible, qualifying, topCutoff, type GrandDrawOptions } from "@/lib/grandPool";
 
 type Prize = { id: string; name: string; quantity: number; drawn: number };
 type WinnerInfo = { id: string; registrationId: string; name: string; staffId: string; department: string; prize: string; prizeId: string; matches?: number };
-export type SupporterLite = { staffId: string; name: string; matches: number; wonMatch: boolean };
+export type SupporterLite = { staffId: string; name: string; matches: number; wonMatch: boolean; drawn: boolean };
 
 /** Match draw: pool sizes are pre-computed. Competition draw: the full supporter list, filtered by the draw settings. */
 type Variant =
@@ -58,16 +59,20 @@ export default function DrawScreen({
   const [exclude, setExclude] = useState(!isComp);
   const [pool, setPool] = useState(variant.kind === "match" ? { excl: variant.poolExcluding, incl: variant.poolIncluding } : { excl: 0, incl: 0 });
   const [supporters, setSupporters] = useState(variant.kind === "competition" ? variant.supporters : []);
-  const [mode, setMode] = useState<"equal" | "weighted">("equal");
-  const [minMatches, setMinMatches] = useState(1);
+  const [opts, setOpts] = useState<Omit<GrandDrawOptions, "excludeMatchWinners">>({ pool: "top", topN: DEFAULT_TOP_N, minMatches: 1, mode: "equal" });
+  const [topInput, setTopInput] = useState(String(DEFAULT_TOP_N));
   const maxMatches = useMemo(() => Math.max(1, ...supporters.map((s) => s.matches)), [supporters]);
-  const compPool = useMemo(
-    () => supporters.filter((s) => s.matches >= minMatches && !(exclude && s.wonMatch)),
-    [supporters, minMatches, exclude],
-  );
+  const fullOpts: GrandDrawOptions = { ...opts, excludeMatchWinners: exclude };
+  const compPool = useMemo(() => eligible(supporters, fullOpts), [supporters, opts, exclude]); // eslint-disable-line react-hooks/exhaustive-deps
+  const qualified = useMemo(() => qualifying(supporters, opts), [supporters, opts]);
+  const cutoff = useMemo(() => topCutoff(supporters, opts.topN), [supporters, opts.topN]);
 
-  /** Re-fill the (decorative) wheel to match the current competition-draw filters. */
-  function refreshWheel(list: SupporterLite[]) {
+  /** Change draw settings and re-fill the (decorative) wheel to match the new pool. */
+  function update(patch: Partial<typeof opts>, excludeNext = exclude) {
+    const next = { ...opts, ...patch };
+    setOpts(next);
+    setExclude(excludeNext);
+    const list = eligible(supporters, { ...next, excludeMatchWinners: excludeNext });
     setSegments(sample(list, SEGMENTS).map((s) => ({ id: s.staffId, name: s.name })));
   }
   const [spinning, setSpinning] = useState(false);
@@ -85,7 +90,7 @@ export default function DrawScreen({
     setSpinning(true);
     try {
       const body = isComp
-        ? { prizeId, mode, minMatches, excludeMatchWinners: exclude, redrawWinnerId }
+        ? { prizeId, ...fullOpts, redrawWinnerId }
         : { prizeId, excludeOtherWinners: exclude, redrawWinnerId };
       const res = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
       const data = await res.json();
@@ -103,7 +108,7 @@ export default function DrawScreen({
       setWinners((ws) => [...ws, w]);
       setPrizes((ps) => ps.map((p) => (p.id === w.prizeId ? { ...p, drawn: p.drawn + 1 } : p)));
       setPool((p) => ({ excl: p.excl - 1, incl: p.incl - 1 }));
-      setSupporters((list) => list.filter((s) => s.staffId !== w.staffId));
+      setSupporters((list) => list.map((s) => (s.staffId === w.staffId ? { ...s, drawn: true } : s)));
       setResult(w);
       const confetti = (await import("canvas-confetti")).default;
       const burst = (x: number) => confetti({ particleCount: 140, spread: 80, startVelocity: 55, origin: { x, y: 0.7 }, zIndex: 60 });
@@ -170,7 +175,7 @@ export default function DrawScreen({
               <strong className="text-white">{poolSize}</strong> eligible {isComp ? "supporter" : "participant"}{poolSize === 1 ? "" : "s"}
               {poolSize > segments.length && segments.length > 0 && (
                 <span className="block text-xs opacity-80">
-                  Wheel shows {segments.length} random names. {isComp && mode === "weighted" ? "Chances depend on matches supported." : "Everyone has an equal chance."}
+                  Wheel shows {segments.length} random names. {isComp && opts.mode === "weighted" ? "Chances depend on matches supported." : "Everyone has an equal chance."}
                 </span>
               )}
             </p>
@@ -202,50 +207,82 @@ export default function DrawScreen({
 
           {isComp ? (
             <div className="space-y-3 rounded-2xl bg-white/5 p-4 text-sm ring-1 ring-white/10">
-              <div className="text-xs font-semibold text-brand-100 uppercase">Draw settings</div>
-              <div className="grid grid-cols-2 gap-1 rounded-xl bg-white/10 p-1">
-                {(
-                  [
-                    ["equal", "Equal chance"],
-                    ["weighted", "More matches = more chances"],
-                  ] as const
-                ).map(([k, label]) => (
-                  <button
-                    key={k}
+              <div className="text-xs font-semibold text-brand-100 uppercase">Who is in the draw</div>
+              <Toggle
+                value={opts.pool}
+                disabled={spinning}
+                options={[
+                  ["top", "Most loyal supporters"],
+                  ["all", "All supporters"],
+                ]}
+                onChange={(v) => update({ pool: v })}
+              />
+              {opts.pool === "top" ? (
+                <div className="space-y-2">
+                  <label className="flex items-center justify-between gap-3 text-brand-100">
+                    <span>Top</span>
+                    <input
+                      type="number"
+                      min={1}
+                      value={topInput}
+                      disabled={spinning}
+                      onChange={(e) => {
+                        setTopInput(e.target.value);
+                        const n = Math.floor(Number(e.target.value));
+                        if (n >= 1) update({ topN: n });
+                      }}
+                      className="w-20 rounded-lg bg-white/10 px-2 py-1 text-right font-bold text-white ring-1 ring-white/20"
+                    />
+                    <span className="flex-1">staff by matches supported</span>
+                  </label>
+                  <p className="text-xs text-white/60">
+                    {qualified.length} qualify: everyone who supported <strong className="text-white">{cutoff}+ matches</strong>
+                    {qualified.length > opts.topN ? ` (${qualified.length - opts.topN} extra tied with the last place)` : ""}.
+                  </p>
+                  <details className="text-xs text-white/70">
+                    <summary className="cursor-pointer hover:text-white">Show qualifying list</summary>
+                    <ol className="mt-2 max-h-48 space-y-0.5 overflow-y-auto pr-1">
+                      {qualified.map((q, i) => (
+                        <li key={q.staffId} className={`flex gap-2 ${q.drawn ? "line-through opacity-50" : ""}`}>
+                          <span className="w-6 text-right tabular-nums opacity-60">{i + 1}.</span>
+                          <span className="flex-1 truncate">{q.name}</span>
+                          <span className="tabular-nums">{q.matches}</span>
+                        </li>
+                      ))}
+                    </ol>
+                  </details>
+                </div>
+              ) : (
+                <label className="flex items-center justify-between gap-3 text-brand-100">
+                  <span>Supported at least</span>
+                  <select
+                    value={opts.minMatches}
                     disabled={spinning}
-                    onClick={() => setMode(k)}
-                    className={`rounded-lg px-2 py-2 text-xs font-bold transition ${mode === k ? "bg-gold-400 text-night-900" : "text-white/80 hover:bg-white/10"}`}
+                    onChange={(e) => update({ minMatches: Number(e.target.value) })}
+                    className="rounded-lg bg-white/10 px-2 py-1 font-bold text-white ring-1 ring-white/20 [&>option]:text-night-900"
                   >
-                    {label}
-                  </button>
-                ))}
-              </div>
-              <label className="flex items-center justify-between gap-3 text-brand-100">
-                <span>Supported at least</span>
-                <select
-                  value={minMatches}
-                  disabled={spinning}
-                  onChange={(e) => {
-                    const v = Number(e.target.value);
-                    setMinMatches(v);
-                    refreshWheel(supporters.filter((s) => s.matches >= v && !(exclude && s.wonMatch)));
-                  }}
-                  className="rounded-lg bg-white/10 px-2 py-1 font-bold text-white ring-1 ring-white/20 [&>option]:text-night-900"
-                >
-                  {Array.from({ length: maxMatches }, (_, i) => i + 1).map((n) => (
-                    <option key={n} value={n}>{n} match{n === 1 ? "" : "es"}</option>
-                  ))}
-                </select>
-              </label>
+                    {Array.from({ length: maxMatches }, (_, i) => i + 1).map((n) => (
+                      <option key={n} value={n}>{n} match{n === 1 ? "" : "es"}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <div className="pt-1 text-xs font-semibold text-brand-100 uppercase">Chances</div>
+              <Toggle
+                value={opts.mode}
+                disabled={spinning}
+                options={[
+                  ["equal", "Equal chance"],
+                  ["weighted", "More matches = more chances"],
+                ]}
+                onChange={(v) => update({ mode: v })}
+              />
               <label className="flex items-center gap-2 text-brand-100">
                 <input
                   type="checkbox"
                   checked={exclude}
                   disabled={spinning}
-                  onChange={(e) => {
-                    setExclude(e.target.checked);
-                    refreshWheel(supporters.filter((s) => s.matches >= minMatches && !(e.target.checked && s.wonMatch)));
-                  }}
+                  onChange={(e) => update({}, e.target.checked)}
                   className="h-4 w-4 accent-amber-400"
                 />
                 Exclude staff who already won a match draw
@@ -306,6 +343,23 @@ export default function DrawScreen({
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+function Toggle<T extends string>({ value, options, onChange, disabled }: { value: T; options: [T, string][]; onChange: (v: T) => void; disabled?: boolean }) {
+  return (
+    <div className="grid grid-cols-2 gap-1 rounded-xl bg-white/10 p-1">
+      {options.map(([k, label]) => (
+        <button
+          key={k}
+          disabled={disabled}
+          onClick={() => onChange(k)}
+          className={`rounded-lg px-2 py-2 text-xs font-bold transition ${value === k ? "bg-gold-400 text-night-900" : "text-white/80 hover:bg-white/10"}`}
+        >
+          {label}
+        </button>
+      ))}
     </div>
   );
 }

@@ -10,6 +10,8 @@ import ConfirmButton from "@/components/ConfirmButton";
 import { ColumnBars, HorizontalBars } from "@/components/Charts";
 import { addGrandPrize, deleteCompetition, deleteGrandPrize, deleteGrandWinner, updateCompetition } from "../../../actions";
 import TopList from "@/components/TopList";
+import { competitionSupporters } from "@/lib/grandDraw";
+import { DEFAULT_TOP_N, qualifying } from "@/lib/grandPool";
 
 export const dynamic = "force-dynamic";
 
@@ -32,6 +34,8 @@ export default async function CompetitionPage({ params }: { params: Promise<{ id
     prisma.winner.count({ where: { status: "VALID", match: { competitionId: id } } }),
   ]);
   const total = c.matches.reduce((n, m) => n + m._count.registrations, 0);
+  const loyal = qualifying(await competitionSupporters(id), { pool: "top", topN: DEFAULT_TOP_N, minMatches: 1 });
+  const loyalCutoff = loyal.length ? loyal[loyal.length - 1].matches : 0;
 
   return (
     <div className="space-y-6">
@@ -83,7 +87,7 @@ export default async function CompetitionPage({ params }: { params: Promise<{ id
           <div className="min-w-0 flex-1">
             <h2 className="font-bold">Competition lucky draw</h2>
             <p className="text-sm text-white/75">
-              One draw for all {unique} staff who came to support any of the {c.matches.length} matches. On the draw screen you can give equal chances or more chances to those who supported more matches.
+              By default the draw is among the top {DEFAULT_TOP_N} staff who supported the most of the {c.matches.length} matches. On the draw screen you can change the number, switch to all {unique} supporters, or give more chances to those who came more often.
             </p>
           </div>
           <a href={`/admin/competitions/${c.id}/draw`} target="_blank" className="btn bg-gold-400 text-night-900 hover:bg-gold-500">Open draw screen</a>
@@ -130,6 +134,25 @@ export default async function CompetitionPage({ params }: { params: Promise<{ id
               ))}
               {c.grandWinners.length === 0 && <li className="py-3 text-sm text-slate-500">No winners drawn yet.</li>}
             </ul>
+          </div>
+          <div className="lg:col-span-2">
+            <details className="rounded-xl bg-slate-50 p-4 ring-1 ring-slate-200">
+              <summary className="cursor-pointer font-semibold">
+                Qualifying now: top {DEFAULT_TOP_N} most loyal supporters{" "}
+                <span className="font-normal text-slate-500">
+                  ({loyal.length} people with {loyalCutoff}+ matches{loyal.length > DEFAULT_TOP_N ? `, incl. ${loyal.length - DEFAULT_TOP_N} tied with last place` : ""})
+                </span>
+              </summary>
+              <ol className="mt-3 grid gap-x-6 gap-y-1 text-sm sm:grid-cols-2 lg:grid-cols-3">
+                {loyal.map((s, i) => (
+                  <li key={s.staffId} className={`flex gap-2 ${s.drawn ? "text-slate-400 line-through" : ""}`}>
+                    <span className="w-6 text-right text-slate-400 tabular-nums">{i + 1}.</span>
+                    <span className="min-w-0 flex-1 truncate">{s.name} <span className="font-mono text-xs text-slate-500">{s.staffId}</span></span>
+                    <span className="font-semibold tabular-nums">{s.matches}</span>
+                  </li>
+                ))}
+              </ol>
+            </details>
           </div>
         </div>
       </section>

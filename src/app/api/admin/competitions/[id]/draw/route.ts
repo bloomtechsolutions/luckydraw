@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { prisma } from "@/lib/db";
 import { guard } from "@/lib/api";
 import { shuffle } from "@/lib/draw";
-import { competitionSupporters, eligibleSupporters, pickSupporter, type GrandDrawOptions } from "@/lib/grandDraw";
+import { competitionSupporters, pickSupporter } from "@/lib/grandDraw";
+import { eligible, parseOptions, type GrandDrawOptions } from "@/lib/grandPool";
 
 export const dynamic = "force-dynamic";
 
@@ -13,11 +14,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
   if (denied) return denied;
   const { id } = await params;
   const body = (await req.json().catch(() => ({}))) as Partial<GrandDrawOptions> & { prizeId?: string; redrawWinnerId?: string };
-  const opts: GrandDrawOptions = {
-    mode: body.mode === "weighted" ? "weighted" : "equal",
-    minMatches: Math.max(1, Math.min(100, Number(body.minMatches) || 1)),
-    excludeMatchWinners: body.excludeMatchWinners ?? false,
-  };
+  const opts = parseOptions(body);
 
   const prize = body.prizeId ? await prisma.grandPrize.findFirst({ where: { id: body.prizeId, competitionId: id } }) : null;
   if (!prize) return NextResponse.json({ error: "Choose a prize first." }, { status: 400 });
@@ -31,7 +28,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
     return NextResponse.json({ error: `All ${prize.quantity} "${prize.name}" prize(s) have been drawn.` }, { status: 400 });
   }
 
-  const pool = eligibleSupporters(await competitionSupporters(id), opts);
+  const pool = eligible(await competitionSupporters(id), opts);
   if (pool.length === 0) return NextResponse.json({ error: "No eligible supporters left with these settings." }, { status: 400 });
 
   const picked = pickSupporter(pool, opts.mode);

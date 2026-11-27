@@ -1,17 +1,9 @@
 import "server-only";
 import { randomInt } from "crypto";
 import { prisma } from "./db";
+import type { GrandDrawOptions } from "./grandPool";
 
 export type Supporter = { staffId: string; name: string; department: string; matches: number; wonMatch: boolean; drawn: boolean };
-
-export type GrandDrawOptions = {
-  /** "equal": one chance each. "weighted": one chance per match supported. */
-  mode: "equal" | "weighted";
-  /** Only staff who supported at least this many matches. */
-  minMatches: number;
-  /** Leave out staff who already won a prize in one of the competition's match draws. */
-  excludeMatchWinners: boolean;
-};
 
 /** Every distinct staff member who registered for any match in the competition. */
 export async function competitionSupporters(competitionId: string): Promise<Supporter[]> {
@@ -38,10 +30,6 @@ export async function competitionSupporters(competitionId: string): Promise<Supp
     wonMatch: won.has(g.staffId),
     drawn: drawn.has(g.staffId),
   }));
-}
-
-export function eligibleSupporters(all: Supporter[], o: GrandDrawOptions) {
-  return all.filter((s) => !s.drawn && s.matches >= o.minMatches && !(o.excludeMatchWinners && s.wonMatch));
 }
 
 /** Fair random pick; in weighted mode each supporter's chance is proportional to matches supported. */
